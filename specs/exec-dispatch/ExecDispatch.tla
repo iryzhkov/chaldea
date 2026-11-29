@@ -109,7 +109,9 @@ VARIABLES
     outSent,       \* the server streamed output for this session
     launchedAtts,  \* attempts whose command began, per client (ground truth)
     completedAtts, \* attempts whose sandbox child exited by itself
-    refusedAtts,   \* attempts for which a server sent a `refused` frame
+    refusedAtts,   \* attempts whose admitted session sent a `refused` frame
+                   \* (a refusal before the greeting has no session and
+                   \* cannot start a sandbox, so it is not recorded)
     faults
 
 clientVars == <<cpc, cidx, chost, catt, started, busy, qlive, journal>>
@@ -425,8 +427,9 @@ GuestFinish(c, h) ==
 
 \* process.wait() returned with a normal status and both output pipes
 \* reached EOF: the tree exited by itself.  (A supervisor killed by a signal
-\* is handled like Interrupt: the fixed server treats a negative status as
-\* an exception.)  With the marker, send the exit status (X).  Without it,
+\* without a confirmed marker is handled like Interrupt: the fixed server
+\* treats a negative status as an exception unless the marker is present,
+\* in which case it reports the signal-derived exit status.)  With the marker, send the exit status (X).  Without it,
 \* the sandbox failed before the command: JOB_STARTED becomes false and R
 \* says refused.  Reading the status file can fail (a fault); before the fix
 \* launched() turned that into "no marker" and so into a refusal, after the

@@ -77,8 +77,9 @@ reported as `uncertain`. The only refusal left after `Popen` needs all of:
 the supervisor returned a normal (non-negative) status, both output pipes
 reached EOF, and the status file was read and has no `child-pid`. That is
 final because the supervisor returns only after pasta has exited, and pasta's
-exit kills the sandbox's PID-namespace leader. A supervisor killed by a signal
-or an unreadable status file leaves the outcome `uncertain`. Killing the guest
+exit kills the sandbox's PID-namespace leader. Without a confirmed marker, a
+supervisor killed by a signal or an unreadable status file leaves the outcome
+`uncertain`. Killing the guest
 before reading the marker would not be enough: the leader dies asynchronously
 after pasta, so the marker could still change.
 
