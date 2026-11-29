@@ -691,11 +691,23 @@ def network_child(path):
 
 
 def launched(launch):
+    return launch_marker(launch) is True
+
+
+def launch_marker(launch):
+    """Whether bubblewrap reported the sandbox child: True or False when the
+    status file says so, None when it exists but cannot be read or parsed.
+    Only a definite False may justify a refusal."""
     try:
-        return any("child-pid" in json.loads(line) for line in
-                   Path(str(launch) + ".status").read_text()[:4096].splitlines())
-    except (OSError, ValueError):
+        text = Path(str(launch) + ".status").read_text()[:4096]
+    except FileNotFoundError:
         return False
+    except (OSError, ValueError):
+        return None
+    try:
+        return any("child-pid" in json.loads(line) for line in text.splitlines())
+    except ValueError:
+        return None
 
 
 def host_job_pid(pid, pasta_pid, proc=Path("/proc")):
@@ -1048,11 +1060,17 @@ def execute(request, workspace, config):
                                 raise ValueError("job exceeded 64 MiB output bound")
                             send(key.data, data)
                 code = process.wait()
-                if not launched(launch):
-                    # The supervisor exited by itself, which it does only after
-                    # pasta has exited, and pasta's exit kills the sandbox's
-                    # PID-namespace leader. Nothing can launch any more, so the
-                    # absent marker is final and the refusal is honest.
+                marker = launch_marker(launch)
+                if marker is not True:
+                    if code < 0 or marker is None:
+                        # A supervisor killed by a signal may have died before
+                        # pasta, and an unreadable marker proves nothing.
+                        raise ValueError("job ended before its launch could be confirmed")
+                    # The supervisor returned normally, which it does only
+                    # after pasta has exited, and both output pipes reached
+                    # EOF. Pasta's exit kills the sandbox's PID-namespace
+                    # leader, so nothing can launch any more: the absent
+                    # marker is final and the refusal is honest.
                     JOB_STARTED = False
                     raise Refused('job sandbox/network setup failed before command launch')
                 if preempted:

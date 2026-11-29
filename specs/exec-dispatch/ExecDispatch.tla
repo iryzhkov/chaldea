@@ -16,11 +16,15 @@
 (* `launched()` into the JOB_STARTED flag.  This model checks that         *)
 (* promise and the properties that depend on it:                           *)
 (*                                                                         *)
-(*   AtMostOnce      one invocation's command launches on at most one host *)
+(*   AtMostOnce      one invocation's sandbox starts on at most one host   *)
+(*   ServerRefusalHonest  no attempt a server refused ever starts          *)
 (*   RefusedHonest   a journal entry says `refused` only if that attempt   *)
-(*                   never launched                                        *)
-(*   FinishedHonest  a journal entry says `finished` only if the command   *)
-(*                   ran to completion                                     *)
+(*                   never started                                         *)
+(*   FinishedHonest  `finished` only after a confirmed exit status from a  *)
+(*                   sandbox that started and exited by itself             *)
+(*                                                                         *)
+(* "Starts" means bubblewrap created the sandbox child and wrote its       *)
+(* `child-pid` marker; from then on the command may run.                   *)
 (*   SlotConsistent  a host slot is held exactly by the session using it  *)
 (*   NoOrphanGuest   a guest process lives only while its session holds a *)
 (*                   slot                                                  *)
@@ -104,14 +108,15 @@ VARIABLES
     js,            \* the server's JOB_STARTED flag for this session
     outSent,       \* the server streamed output for this session
     launchedAtts,  \* attempts whose command began, per client (ground truth)
-    completedAtts, \* attempts whose command ran to completion
+    completedAtts, \* attempts whose sandbox child exited by itself
+    refusedAtts,   \* attempts for which a server sent a `refused` frame
     faults
 
 clientVars == <<cpc, cidx, chost, catt, started, busy, qlive, journal>>
 guestVars == <<alive, sl, marker, js, outSent>>
 vars == <<cpc, cidx, chost, catt, started, busy, qlive, journal, chan, netcut,
           ss, satt, holder, alive, sl, marker, js, outSent, launchedAtts,
-          completedAtts, faults>>
+          completedAtts, refusedAtts, faults>>
 
 TypeOK ==
     /\ cpc \in [Clients -> {"next", "hello", "sent", "queue", "done"}]
@@ -134,6 +139,7 @@ TypeOK ==
     /\ outSent \in [Clients -> [Hosts -> BOOLEAN]]
     /\ launchedAtts \in [Clients -> SUBSET Attempts]
     /\ completedAtts \in [Clients -> SUBSET Attempts]
+    /\ refusedAtts \in [Clients -> SUBSET Attempts]
     /\ faults \in 0..MaxFaults
 
 Init ==
@@ -157,11 +163,19 @@ Init ==
     /\ outSent = [c \in Clients |-> [h \in Hosts |-> FALSE]]
     /\ launchedAtts = [c \in Clients |-> {}]
     /\ completedAtts = [c \in Clients |-> {}]
+    /\ refusedAtts = [c \in Clients |-> {}]
     /\ faults = 0
 
 \* A frame the server writes is lost once the connection has been cut.
 Send(c, h, m) ==
     chan' = [chan EXCEPT ![c][h] = IF netcut[c][h] THEN @ ELSE Append(@, m)]
+
+\* Record that the server for this session emitted `refused`, whether or not
+\* the frame reaches the client.
+NoteRefusal(c, h, m) ==
+    refusedAtts' = IF m = "Rrefused"
+                   THEN [refusedAtts EXCEPT ![c] = @ \cup {satt[c][h]}]
+                   ELSE refusedAtts
 
 Release(h) == holder' = [holder EXCEPT ![h] = NoClient]
 SetSS(c, h, s) == ss' = [ss EXCEPT ![c][h] = s]
@@ -209,7 +223,7 @@ ConnectDirect(c) ==
            \/ /\ Fault
               /\ \E m \in {"EOF", "Rrefused"} : chan' = [chan EXCEPT ![c][h] = <<m>>]
               /\ UNCHANGED <<holder, ss, satt>>
-    /\ UNCHANGED <<cidx, started, busy, qlive, journal, guestVars, launchedAtts, completedAtts>>
+    /\ UNCHANGED <<cidx, started, busy, qlive, journal, guestVars, launchedAtts, completedAtts, refusedAtts>>
 
 \* The greeting.  H starts the upload: requestSent becomes true and the
 \* server moves to "req" when the connection is intact.  A refusal or a
@@ -230,7 +244,7 @@ ClientHello(c) ==
               /\ Advance(c)
               /\ UNCHANGED ss
     /\ UNCHANGED <<chost, catt, qlive, netcut, satt, holder, guestVars,
-                   launchedAtts, completedAtts, faults>>
+                   launchedAtts, completedAtts, refusedAtts, faults>>
 
 \* After the request: fallbackAllowed() permits another host only for a
 \* `refused` frame before any output, and only on the automatic direct path.
@@ -253,7 +267,7 @@ ClientSent(c) ==
            \/ m = "Rpreempted" /\ Record(c, "preempted") /\ Finish(c)
            \/ m = "EOF" /\ Record(c, "uncertain") /\ Finish(c)
     /\ UNCHANGED <<chost, catt, busy, qlive, netcut, ss, satt, holder, guestVars,
-                   launchedAtts, completedAtts, faults>>
+                   launchedAtts, completedAtts, refusedAtts, faults>>
 
 \* The direct pass is over.  With busy hosts, open one queue connection to
 \* each of them; otherwise the invocation ends (exit 69).
@@ -272,7 +286,7 @@ StartQueue(c) ==
             /\ netcut' = [netcut EXCEPT ![c] = [h \in Hosts |-> IF h \in busy[c] THEN FALSE ELSE @[h]]]
             /\ satt' = [satt EXCEPT ![c] = [h \in Hosts |-> IF h \in busy[c] THEN QueueAttempt ELSE @[h]]]
     /\ UNCHANGED <<cidx, chost, started, busy, journal, holder, guestVars,
-                   launchedAtts, completedAtts, faults>>
+                   launchedAtts, completedAtts, refusedAtts, faults>>
 
 \* Cancelling a queue connection (C frame or EOF) makes its server release
 \* any slot it took and exit before go.
@@ -304,7 +318,7 @@ ClientQueueRecv(c, h) ==
              /\ Pop(c, h)
              /\ cpc' = IF others = {} THEN [cpc EXCEPT ![c] = "done"] ELSE cpc
              /\ UNCHANGED <<chost, started, ss, holder, cidx, journal>>
-    /\ UNCHANGED <<catt, busy, netcut, satt, guestVars, launchedAtts, completedAtts, faults>>
+    /\ UNCHANGED <<catt, busy, netcut, satt, guestVars, launchedAtts, completedAtts, refusedAtts, faults>>
 
 \* The winner's session moves to "req" when G and Q arrive.  Kept as its
 \* own step so other events can interleave between choosing and sending.
@@ -316,7 +330,7 @@ ServerGo(c, h) ==
     /\ ~netcut[c][h]
     /\ SetSS(c, h, "req")
     /\ UNCHANGED <<clientVars, chan, netcut, satt, holder, guestVars,
-                   launchedAtts, completedAtts, faults>>
+                   launchedAtts, completedAtts, refusedAtts, faults>>
 
 QueueTimeout(c) ==
     /\ cpc[c] = "queue"
@@ -324,7 +338,7 @@ QueueTimeout(c) ==
     /\ qlive' = [qlive EXCEPT ![c] = {}]
     /\ Cancelled(c, qlive[c])
     /\ UNCHANGED <<cidx, chost, catt, started, busy, journal, chan, netcut, satt,
-                   guestVars, launchedAtts, completedAtts, faults>>
+                   guestVars, launchedAtts, completedAtts, refusedAtts, faults>>
 
 (***************************************************************************)
 (* Server                                                                  *)
@@ -337,7 +351,7 @@ QueueAcquire(c, h) ==
     /\ holder' = [holder EXCEPT ![h] = c]
     /\ SetSS(c, h, "qready")
     /\ Send(c, h, "Y")
-    /\ UNCHANGED <<clientVars, netcut, satt, guestVars, launchedAtts, completedAtts, faults>>
+    /\ UNCHANGED <<clientVars, netcut, satt, guestVars, launchedAtts, completedAtts, refusedAtts, faults>>
 
 \* EOF on the server's stdin before Popen: exit, releasing the slot.
 ServerEOF(c, h) ==
@@ -345,13 +359,14 @@ ServerEOF(c, h) ==
     /\ ss[c][h] \in {"hello", "qwait", "qready", "req"}
     /\ SetSS(c, h, "gone")
     /\ holder' = IF ss[c][h] = "qwait" THEN holder ELSE [holder EXCEPT ![h] = NoClient]
-    /\ UNCHANGED <<clientVars, chan, netcut, satt, guestVars, launchedAtts, completedAtts, faults>>
+    /\ UNCHANGED <<clientVars, chan, netcut, satt, guestVars, launchedAtts, completedAtts, refusedAtts, faults>>
 
 \* validate(), idle_policy() or admission() refuses before Popen.
 RefuseRequest(c, h) ==
     /\ ss[c][h] = "req"
     /\ Fault
     /\ Send(c, h, "Rrefused")
+    /\ NoteRefusal(c, h, "Rrefused")
     /\ SetSS(c, h, "gone")
     /\ Release(h)
     /\ UNCHANGED <<clientVars, netcut, satt, guestVars, launchedAtts, completedAtts>>
@@ -364,12 +379,12 @@ Spawn(c, h) ==
     /\ marker' = [marker EXCEPT ![c][h] = FALSE]
     /\ js' = [js EXCEPT ![c][h] = ConservativeStart]
     /\ outSent' = [outSent EXCEPT ![c][h] = FALSE]
-    /\ UNCHANGED <<clientVars, chan, netcut, satt, holder, launchedAtts, completedAtts, faults>>
+    /\ UNCHANGED <<clientVars, chan, netcut, satt, holder, launchedAtts, completedAtts, refusedAtts, faults>>
 
 EnterTry(c, h) ==
     /\ ss[c][h] = "spawned"
     /\ SetSS(c, h, "running")
-    /\ UNCHANGED <<clientVars, chan, netcut, satt, holder, guestVars, launchedAtts, completedAtts, faults>>
+    /\ UNCHANGED <<clientVars, chan, netcut, satt, holder, guestVars, launchedAtts, completedAtts, refusedAtts, faults>>
 
 \* The sandboxed command begins.  The guest process tree runs independently
 \* of the server's control flow, so this can interleave with any server step
@@ -382,7 +397,7 @@ GuestLaunch(c, h) ==
     /\ \E w \in (IF MarkerReliable THEN {TRUE} ELSE BOOLEAN) :
             marker' = [marker EXCEPT ![c][h] = w]
     /\ UNCHANGED <<clientVars, chan, netcut, ss, satt, holder, alive, js, outSent,
-                   completedAtts, faults>>
+                   completedAtts, refusedAtts, faults>>
 
 \* Sandbox or network setup fails before the command begins.
 SetupFailure(c, h) ==
@@ -391,7 +406,7 @@ SetupFailure(c, h) ==
     /\ Fault
     /\ alive' = [alive EXCEPT ![c][h] = FALSE]
     /\ UNCHANGED <<clientVars, chan, netcut, ss, satt, holder, sl, marker, js, outSent,
-                   launchedAtts, completedAtts>>
+                   launchedAtts, completedAtts, refusedAtts>>
 
 GuestOutput(c, h) ==
     /\ ss[c][h] = "running"
@@ -399,29 +414,43 @@ GuestOutput(c, h) ==
     /\ Send(c, h, "O")
     /\ outSent' = [outSent EXCEPT ![c][h] = TRUE]
     /\ UNCHANGED <<clientVars, netcut, ss, satt, holder, alive, sl, marker, js,
-                   launchedAtts, completedAtts, faults>>
+                   launchedAtts, completedAtts, refusedAtts, faults>>
 
 GuestFinish(c, h) ==
     /\ alive[c][h] /\ sl[c][h]
     /\ alive' = [alive EXCEPT ![c][h] = FALSE]
     /\ completedAtts' = [completedAtts EXCEPT ![c] = @ \cup {satt[c][h]}]
     /\ UNCHANGED <<clientVars, chan, netcut, ss, satt, holder, sl, marker, js, outSent,
-                   launchedAtts, faults>>
+                   launchedAtts, refusedAtts, faults>>
 
-\* process.wait() returned because the tree exited by itself.  With the
-\* marker, send the exit status (X).  Without it, the sandbox failed before
-\* the command: JOB_STARTED becomes false and R says refused.
+\* process.wait() returned with a normal status and both output pipes
+\* reached EOF: the tree exited by itself.  (A supervisor killed by a signal
+\* is handled like Interrupt: the fixed server treats a negative status as
+\* an exception.)  With the marker, send the exit status (X).  Without it,
+\* the sandbox failed before the command: JOB_STARTED becomes false and R
+\* says refused.  Reading the status file can fail (a fault); before the fix
+\* launched() turned that into "no marker" and so into a refusal, after the
+\* fix an unreadable marker leaves the outcome uncertain.
 ObserveExit(c, h) ==
     /\ ss[c][h] = "running"
     /\ ~alive[c][h]
-    /\ IF marker[c][h]
-       THEN Send(c, h, "X") /\ SetSS(c, h, "done") /\ UNCHANGED js
-       ELSE /\ Send(c, h, "Rrefused")
-            /\ SetSS(c, h, "gone")
-            /\ js' = [js EXCEPT ![c][h] = FALSE]
+    /\ \/ /\ marker[c][h]
+          /\ Send(c, h, "X") /\ NoteRefusal(c, h, "X")
+          /\ SetSS(c, h, "done") /\ UNCHANGED <<js, faults>>
+       \/ /\ ~marker[c][h]
+          /\ Send(c, h, "Rrefused") /\ NoteRefusal(c, h, "Rrefused")
+          /\ SetSS(c, h, "gone")
+          /\ js' = [js EXCEPT ![c][h] = FALSE]
+          /\ UNCHANGED faults
+       \/ /\ marker[c][h]
+          /\ Fault
+          /\ LET m == IF ConservativeStart THEN "Runcertain" ELSE "Rrefused" IN
+                Send(c, h, m) /\ NoteRefusal(c, h, m)
+          /\ SetSS(c, h, "gone")
+          /\ js' = [js EXCEPT ![c][h] = ConservativeStart]
     /\ Release(h)
     /\ UNCHANGED <<clientVars, netcut, satt, alive, sl, marker, outSent,
-                   launchedAtts, completedAtts, faults>>
+                   launchedAtts, completedAtts>>
 
 Preempt(c, h) ==
     /\ ss[c][h] = "running"
@@ -432,7 +461,7 @@ Preempt(c, h) ==
     /\ SetSS(c, h, "gone")
     /\ Release(h)
     /\ UNCHANGED <<clientVars, netcut, satt, sl, marker, js, outSent,
-                   launchedAtts, completedAtts>>
+                   launchedAtts, completedAtts, refusedAtts>>
 
 \* A signal (SIGTERM/SIGHUP/SIGINT/SIGALRM) or another exception reaches
 \* the server while the guest tree exists.  EOF on stdin after a network
@@ -445,9 +474,10 @@ Interrupt(c, h) ==
     /\ IF netcut[c][h] THEN UNCHANGED faults ELSE Fault
     /\ IF ss[c][h] = "spawned" /\ ~ConservativeStart
        THEN /\ Send(c, h, Refusal(js[c][h]))
+            /\ NoteRefusal(c, h, Refusal(js[c][h]))
             /\ SetSS(c, h, "dying")
        ELSE /\ SetSS(c, h, "fin1")
-            /\ UNCHANGED chan
+            /\ UNCHANGED <<chan, refusedAtts>>
     /\ UNCHANGED <<clientVars, netcut, satt, holder, guestVars, launchedAtts, completedAtts>>
 
 \* execute()'s finally block.  Before the fix: JOB_STARTED |= launched(),
@@ -459,13 +489,14 @@ FinallyFirst(c, h) ==
        THEN alive' = [alive EXCEPT ![c][h] = FALSE] /\ UNCHANGED js
        ELSE js' = [js EXCEPT ![c][h] = @ \/ marker[c][h]] /\ UNCHANGED alive
     /\ UNCHANGED <<clientVars, chan, netcut, satt, holder, sl, marker, outSent,
-                   launchedAtts, completedAtts, faults>>
+                   launchedAtts, completedAtts, refusedAtts, faults>>
 
 \* The second finally step, then the top-level handler sends R from
 \* JOB_STARTED and the server exits, releasing its slot lock.
 FinallySecond(c, h) ==
     /\ ss[c][h] = "fin2"
     /\ Send(c, h, Refusal(js[c][h]))
+    /\ NoteRefusal(c, h, Refusal(js[c][h]))
     /\ alive' = [alive EXCEPT ![c][h] = FALSE]
     /\ SetSS(c, h, "gone")
     /\ Release(h)
@@ -480,7 +511,7 @@ ServerExit(c, h) ==
     /\ SetSS(c, h, "gone")
     /\ Release(h)
     /\ UNCHANGED <<clientVars, chan, netcut, satt, sl, marker, js, outSent,
-                   launchedAtts, completedAtts, faults>>
+                   launchedAtts, completedAtts, refusedAtts, faults>>
 
 \* SIGKILL, OOM or a host crash: no R frame, the connection closes.
 Crash(c, h) ==
@@ -491,7 +522,7 @@ Crash(c, h) ==
     /\ alive' = [alive EXCEPT ![c][h] = FALSE]
     /\ SetSS(c, h, "gone")
     /\ holder' = IF ss[c][h] = "qwait" THEN holder ELSE [holder EXCEPT ![h] = NoClient]
-    /\ UNCHANGED <<clientVars, satt, sl, marker, js, outSent, launchedAtts, completedAtts>>
+    /\ UNCHANGED <<clientVars, satt, sl, marker, js, outSent, launchedAtts, completedAtts, refusedAtts>>
 
 \* The network drops: frames in flight may be lost, the client then sees
 \* EOF, and the server later sees EOF on its stdin.
@@ -502,7 +533,7 @@ NetDrop(c, h) ==
     /\ \E k \in 0..Len(chan[c][h]) :
             chan' = [chan EXCEPT ![c][h] = SubSeq(@, 1, k) \o <<"EOF">>]
     /\ netcut' = [netcut EXCEPT ![c][h] = TRUE]
-    /\ UNCHANGED <<clientVars, ss, satt, holder, guestVars, launchedAtts, completedAtts>>
+    /\ UNCHANGED <<clientVars, ss, satt, holder, guestVars, launchedAtts, completedAtts, refusedAtts>>
 
 Terminated ==
     /\ \A c \in Clients : cpc[c] = "done"
@@ -546,10 +577,20 @@ FairSpec == Spec /\ Fairness
 
 AtMostOnce == \A c \in Clients : Cardinality(launchedAtts[c]) <= 1
 
+\* The server promise from docs/exec-v0.md, checked at the server: no attempt
+\* for which a server emitted `refused` ever launches, before or after the
+\* frame.  This holds even where the client would not act on the frame.
+ServerRefusalHonest ==
+    \A c \in Clients : refusedAtts[c] \cap launchedAtts[c] = {}
+
+\* The same promise as the client records it.
 RefusedHonest ==
     \A c \in Clients, a \in Attempts :
         journal[c][a] = "refused" => a \notin launchedAtts[c]
 
+\* `finished` means a confirmed exit status: the sandbox child started and
+\* exited by itself.  It does not prove the requested executable ran (an
+\* execvp failure inside the sandbox also yields an exit status).
 FinishedHonest ==
     \A c \in Clients, a \in Attempts :
         journal[c][a] = "finished" => a \in completedAtts[c]

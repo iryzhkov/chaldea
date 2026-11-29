@@ -32,13 +32,23 @@ admission and slots, sandbox launch, signals, crashes and network drops. The
 header of the module lists what it abstracts away and which assumptions it
 makes. The properties are:
 
-- **AtMostOnce**: one invocation's command launches on at most one host.
+- **AtMostOnce**: one invocation's sandbox starts on at most one host.
+- **ServerRefusalHonest**: no attempt for which a server sent `refused` ever
+  starts its sandbox, before or after the frame. This is the server promise
+  itself, checked even where the client would ignore the frame.
 - **RefusedHonest**: a journal entry says `refused` only if that attempt never
-  launched.
-- **FinishedHonest**: a journal entry says `finished` only if the command ran
-  to completion.
+  started.
+- **FinishedHonest**: a journal entry says `finished` only after a confirmed
+  exit status from a sandbox that started and exited by itself. It does not
+  prove the requested executable ran: an `execvp` failure inside the sandbox
+  also produces an exit status.
 - **SlotConsistent**: a slot is held exactly by the session that uses it.
-- **NoOrphanGuest**: a guest runs only while its session holds the slot.
+- **NoOrphanGuest**: a guest runs only while its session holds the slot. The
+  model kills a guest tree atomically, so this does not cover the brief
+  asynchronous teardown of a killed tree after the server exits.
+
+"Starts" means bubblewrap has created the sandbox child and written its
+`child-pid` launch marker; from that point the command may run.
 - **EventuallyQuiet**: with fair scheduling, every invocation ends and every
   slot is freed.
 
@@ -58,15 +68,26 @@ read the launch marker before killing the guest. Both windows are narrow (a
 signal such as a job-sshd stop must arrive during sandbox start-up while the
 client is still connected), but each breaks the documented promise.
 
+A review found a third way to the same false refusal: `launched()` returned
+false when the status file could not be read, so an I/O error after a
+successful run became `refused`.
+
 The fix sets `JOB_STARTED` before `Popen`, so every exception from then on is
-reported as `uncertain`. The only refusal left after `Popen` is a sandbox that
-exited by itself without the marker, which is final because the supervisor
-exits only after pasta, and pasta's exit kills the sandbox's PID-namespace
-leader. Killing the guest before reading the marker would not be enough: that
-leader dies asynchronously after pasta, so the marker could still change.
+reported as `uncertain`. The only refusal left after `Popen` needs all of:
+the supervisor returned a normal (non-negative) status, both output pipes
+reached EOF, and the status file was read and has no `child-pid`. That is
+final because the supervisor returns only after pasta has exited, and pasta's
+exit kills the sandbox's PID-namespace leader. A supervisor killed by a signal
+or an unreadable status file leaves the outcome `uncertain`. Killing the guest
+before reading the marker would not be enough: the leader dies asynchronously
+after pasta, so the marker could still change.
 
 `UnreliableMarker.cfg` shows that the no-double-run guarantee also depends on
 bubblewrap writing its `child-pid` status before the command can run.
+
+Assumed and not modelled: only the server and its parent-death chain signal
+the supervisor; the job's processes keep the inherited output pipes open
+until they exit, so EOF on both means the tree has exited.
 
 ## Adding a model
 
