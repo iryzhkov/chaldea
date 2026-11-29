@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [unit, akasha, e2e-1, e2e-2, e2e-3, messaging, blob, python-vectors, compat-016]
+        lane: [unit, akasha, e2e-1, e2e-2, e2e-3, messaging, blob, python-vectors, compat-016, specs]
     env:
       CHALDEA_REQUIRE_E2E: "1"
     steps:
@@ -81,6 +81,7 @@ jobs:
               "$TMPDIR/chaldea-access-python/bin/python" -m pip install -r test/fixtures/access/requirements.txt
               "$TMPDIR/chaldea-access-python/bin/python" test/fixtures/access/verify.py
               ;;
+            specs) npm run specs:check ;;
             *) echo "Unknown required CI lane: $CI_LANE" >&2; exit 1 ;;
           esac
 

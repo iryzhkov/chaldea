@@ -984,10 +984,17 @@ def execute(request, workspace, config):
             os._exit(125)
         if os.getppid() != parent:
             os._exit(125)
+    global JOB_STARTED
+    # A refusal lets the client run the job on another host, so it must mean
+    # the command never ran and never will. From Popen on, an exception cannot
+    # prove that: the guest may launch between any check of its marker and the
+    # moment the tree is dead. Report such failures as uncertain. The one
+    # refusal left is the natural-exit case below. See
+    # specs/exec-dispatch/ExecDispatch.tla for the model of this decision.
+    JOB_STARTED = True
     process = subprocess.Popen(wrapped, env={"PATH": "/usr/bin:/bin", "HOME": str(workspace)},
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, start_new_session=True, close_fds=True, preexec_fn=parent_death)
-    global JOB_STARTED
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(0, selectors.EVENT_READ, "input")
@@ -1042,6 +1049,11 @@ def execute(request, workspace, config):
                             send(key.data, data)
                 code = process.wait()
                 if not launched(launch):
+                    # The supervisor exited by itself, which it does only after
+                    # pasta has exited, and pasta's exit kills the sandbox's
+                    # PID-namespace leader. Nothing can launch any more, so the
+                    # absent marker is final and the refusal is honest.
+                    JOB_STARTED = False
                     raise Refused('job sandbox/network setup failed before command launch')
                 if preempted:
                     raise Preempted("job preempted: a Steam game or Minecraft started")
@@ -1049,7 +1061,6 @@ def execute(request, workspace, config):
             finally:
                 os.close(pidfd)
     finally:
-        JOB_STARTED = JOB_STARTED or launched(launch)
         job_signal(launch, signal.SIGKILL, process.pid)
         kill_group(process)
         if RECOVERY is not None:
