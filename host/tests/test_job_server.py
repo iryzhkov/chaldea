@@ -749,3 +749,22 @@ def test_slot_count_rejects_invalid_configuration(slots):
         server.slot_count({"slots": slots})
 
 
+def test_launch_marker_distinguishes_absent_from_unreadable(tmp_path):
+    # Only a definite "no marker" may become a refusal, which lets the client
+    # run the job elsewhere; an unreadable or garbled status must stay unknown.
+    launch = tmp_path / "job.launch"
+    status = tmp_path / "job.launch.status"
+    assert server.launch_marker(launch) is False
+    status.write_text("")
+    assert server.launch_marker(launch) is False
+    status.write_text('{"cgroup-namespace": 1}\n')
+    assert server.launch_marker(launch) is False
+    status.write_text('{"child-pid": 42}\n')
+    assert server.launch_marker(launch) is True and server.launched(launch)
+    status.write_text('{"child-pid": 4')
+    assert server.launch_marker(launch) is None and not server.launched(launch)
+    status.unlink()
+    status.mkdir()
+    assert server.launch_marker(launch) is None
+
+

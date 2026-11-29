@@ -32,6 +32,9 @@ the configured preference order, and busy hosts retain the existing queue path.
 Explicit targets retain their single-host connection path. SSH connection setup
 times out after 10 seconds.
 Server-refusal fallback relies on the server never sending `refused` once a job has launched.
+After it starts the sandbox, the server refuses only when the sandbox exited by itself
+without bubblewrap's launch marker; any other failure from then on is `uncertain`.
+The TLA+ model in [formal specifications](formal-specs.md) checks this rule.
 After any request write, connection loss stays uncertain and is never retried;
 preemption and protocol errors also stop the invocation. Every attempted host
 has its own journal entry. All unreachable targets exit **69** with a one-line host/reason summary
