@@ -43,7 +43,7 @@ async function fixture() {
     'def launch(request,workspace,config):',
     '    path=workspace.parent/(request["jobId"]+".launch");path.touch()',
     '    return ["/bin/sh","-c",\'cd "$1"; shift; exec "$@"\',"job",str(workspace),*request["argv"]],path',
-    's["execute"].__globals__.update(prepare_launch=launch,launched=lambda path: True,job_signal=lambda *args: None)',
+    's["execute"].__globals__.update(prepare_launch=launch,launched=lambda path: True,launch_marker=lambda path: True,job_signal=lambda *args: None)',
     'sys.argv=["server","--config",str(config)]',
     'try: s["main"]()',
     'except Exception as error:',
