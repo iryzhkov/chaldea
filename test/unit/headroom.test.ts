@@ -100,7 +100,9 @@ test("exact credit units, zero/null, duplicate map, permissions and independent 
   assert.equal(row.manualResets.observedAt, AT); assert.equal(row.credits.observedAt, AT);
   assert.equal(metricNow(row.included, START + STALE_AFTER_MS).state, "fresh");
   assert.equal(hasQuota({ ...provider(), usageLimits: { checkedAt: AT, windows: [{ usedPercent: 0 }] }, headroom: routingLanes(row, START) }, START), false);
+  const plan = row.plan;
   failCodex(row, "rate_limited");
+  assert.deepEqual(row.plan, plan);
   assert.equal(metricNow(row.credits, START + STALE_AFTER_MS).state, "stale");
   assert.equal(row.credits.value?.balance, "61951.0098125000");
   assert.equal(row.credits.error, "rate_limited");
@@ -452,6 +454,27 @@ test("stdio fake verifies the complete allowlisted exchange and redaction; failu
     const abort = new AbortController(); abort.abort();
     await assert.rejects(readCodexBalance(ctx, abort.signal), e => e instanceof BalanceReadError && e.code === "aborted");
   } finally { if (old === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = old; f.remove(); }
+});
+test("loading quota state clears app-server failures from unknown T3 plans", () => {
+  const f = scratchDir("quota-plan");
+  try {
+    const path = join(f.path, "state.json"), state = emptyState();
+    const unknownPlan = newProvider("codex", "codex").plan;
+    const failedPlan = { ...unknownPlan, state: "error" as const, error: "timeout" };
+    const errors = ["spawn_failed", "unavailable", "timeout", "protocol", "rate_limited", "aborted"];
+    const preservedPlans: Array<typeof unknownPlan> = [
+      { ...failedPlan, error: "probe_failed" },
+      { ...failedPlan, value: "pro", observedAt: AT },
+      { ...failedPlan, source: "other" },
+      { ...failedPlan, state: "unknown" },
+    ];
+    const plans = [...errors.map(error => ({ ...failedPlan, error })), ...preservedPlans];
+    state.headroom.providers = plans.map((plan, index) => ({ ...newProvider(`codex_${index}`, "codex"), plan }));
+    saveState(path, state, START);
+    assert.deepEqual(loadState(path, START).headroom.providers.map(row => row.plan), [
+      ...errors.map(() => unknownPlan), ...preservedPlans,
+    ]);
+  } finally { f.remove(); }
 });
 test("status CLI reads only the snapshot (human and JSON) without a T3 connection or provider", async () => {
   const f = scratchDir("quota-status");

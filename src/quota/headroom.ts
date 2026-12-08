@@ -77,6 +77,7 @@ export function newProvider(alias: string, driver: string): ProviderHeadroom {
     ordinaryUsageAllowed: unknown(driver === "codex" ? "codex-app-server" : "not-applicable", driver === "codex" ? "unknown" : "unsupported"),
     spendControlReached: unknown(driver === "codex" ? "codex-app-server" : "not-applicable", driver === "codex" ? "unknown" : "unsupported") };
 }
+const CODEX_BALANCE_ERRORS = new Set(["spawn_failed", "unavailable", "timeout", "protocol", "rate_limited", "aborted"]);
 const iso = (value: unknown): string | null => typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
 const safeId = (value: unknown): string | null => typeof value === "string" && /^[a-zA-Z0-9_.:/-]{1,100}$/.test(value) ? value : null;
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -129,6 +130,11 @@ export function validateHeadroom(value: unknown): HeadroomState {
     }
     if (p.manualResets.source === "codex-app-server") p.manualResets = newProvider(p.alias, p.driver).manualResets;
     if (p.plan.source === "codex-app-server") p.plan = unknown("t3");
+    // Older observers copied app-server failures onto the T3 plan.
+    const plan = p.plan;
+    if (plan.source === "t3" && plan.value === null && plan.state === "error" && CODEX_BALANCE_ERRORS.has(plan.error)) {
+      p.plan = unknown("t3");
+    }
   }
   return value as HeadroomState;
 }
@@ -197,7 +203,7 @@ export function applyCodex(row: ProviderHeadroom, raw: unknown, at: string): voi
   if (typeof bucket?.spendControlReached === "boolean") row.spendControlReached = observed(bucket.spendControlReached, source, at);
 }
 export function failCodex(row: ProviderHeadroom, error: string): void {
-  for (const key of ["credits", "ordinaryUsageAllowed", "spendControlReached", "plan"] as const) {
+  for (const key of ["credits", "ordinaryUsageAllowed", "spendControlReached"] as const) {
     row[key] = { ...row[key], state: "error", error } as never;
   }
   if (row.manualResets.source === "codex-app-server") row.manualResets = { ...row.manualResets, state: "error", error };
