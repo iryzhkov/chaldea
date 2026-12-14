@@ -33,7 +33,7 @@ def launch(request,workspace,config):
     temp=workspace/".fixture-tmp";temp.mkdir()
     return ["/usr/bin/env","-i","PATH="+os.environ["PATH"],"HOME="+str(scratch),"TMPDIR="+str(temp),
             "/bin/sh","-c",'cd "$1"; shift; exec "$@"',"job",str(workspace),*request["argv"]],marker
-s["execute"].__globals__.update(prepare_launch=launch,launched=lambda path:True,job_signal=lambda *args:None)
+s["execute"].__globals__.update(prepare_launch=launch,launched=lambda path:True,launch_marker=lambda path:True,job_signal=lambda *args:None)
 if os.environ.get("DROP_RESULT") == "1":
     original_send=s["send"]
     def drop_result(kind,*args):

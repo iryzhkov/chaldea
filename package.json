@@ -21,7 +21,8 @@
     "exec:check": "tsc -p tsconfig.exec.json",
     "exec:test": "node --test test/exec/*.test.ts",
     "exec:e2e": "node --test test/exec/e2e.ts",
-    "host:build": "node scripts/build-host.mjs"
+    "host:build": "node scripts/build-host.mjs",
+    "specs:check": "sh scripts/check-specs.sh"
   },
   "dependencies": {
     "@nats-io/jetstream": "3.4.0",
