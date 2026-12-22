@@ -30,6 +30,10 @@ export const MODEL_MAP: ReadonlyArray<{ model: string; effort: Effort; aaSlug: s
     ["gpt-6.2-sol", "gpt-6-2-sol", "GPT-6.2 Sol", "codex", ["low", "medium", "high"]],
     ["gpt-6.2-astra", "gpt-6-2-astra", "GPT-6.2 Astra", "codex", ["low", "medium", "high"]],
     ["claude-fable-5-2", "claude-fable-5-2", "Fable 5.2", "claudeAgent", ["low", "medium", "high"]],
+    // Reviewed 2026-12-22 against AA index 5.1. Unsuffixed slugs are Max.
+    ["gpt-6.3-astra", "gpt-6-3-astra", "GPT-6.3 Astra", "codex", ["low", "medium", "high"]],
+    ["claude-opus-5-6", "claude-opus-5-6", "Opus 5.6", "claudeAgent", ["low", "medium", "high"]],
+    ["claude-sonnet-5-6", "claude-sonnet-5-6", "Sonnet 5.6", "claudeAgent", ["low", "medium", "high"]],
     // Reviewed 2026-11-20/21 against AA index 5 names. Neon unsuffixed is Xhigh;
     // Hydrogen unsuffixed is Xhigh (not offered in T3), Argon/Flash unsuffixed are High.
     ["gemini-4-neon", "gemini-4-neon", "Gemini 4 Neon", "antigravity", ["low", "medium", "high"]],
